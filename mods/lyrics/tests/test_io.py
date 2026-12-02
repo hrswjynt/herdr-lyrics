@@ -1,5 +1,6 @@
 import http.client
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -14,6 +15,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from lyrics import (  # noqa: E402
     LyricsCache,
     PlayerState,
+    Resizer,
     Track,
     choose_mode,
     fetch_synced,
@@ -227,7 +229,7 @@ class Step(unittest.TestCase):
         release = threading.Event()
         cache = LyricsCache(lambda track: (release.wait(3), "[00:01.00] x")[1])
         t0 = time.monotonic()
-        out, _ = step(None, PlayerState("Playing", TRACK, 5.0), cache, 40, 3)
+        out, _ = step(None, PlayerState("Playing", TRACK, 5.0), cache, 120, 3)
         elapsed = time.monotonic() - t0
         release.set()
         self.assertLess(elapsed, 0.5)
@@ -235,11 +237,11 @@ class Step(unittest.TestCase):
 
     def test_step_redraws_only_on_change(self):
         cache = FakeCache(LINES)
-        out1, key = step(None, PlayerState("Playing", TRACK, 12.0), cache, 40, 3)
+        out1, key = step(None, PlayerState("Playing", TRACK, 12.0), cache, 120, 3)
         self.assertIsNotNone(out1)
-        out2, key = step(key, PlayerState("Playing", TRACK, 14.0), cache, 40, 3)
+        out2, key = step(key, PlayerState("Playing", TRACK, 12.5), cache, 120, 3)
         self.assertIsNone(out2)
-        out3, key = step(key, PlayerState("Playing", TRACK, 21.0), cache, 40, 3)
+        out3, key = step(key, PlayerState("Playing", TRACK, 21.0), cache, 120, 3)
         self.assertIsNotNone(out3)
         self.assertIn("b", out3)
 
@@ -256,9 +258,116 @@ class Step(unittest.TestCase):
         out, _ = step(None, PlayerState("Playing", TRACK, 12.0), FakeCache(LINES), 40, 5)
         self.assertEqual(len(out.split("\r\n")), 5)
 
-    def test_step_stopped_shows_message(self):
-        out, _ = step(None, PlayerState("Absent", None, 0.0), FakeCache(None), 40, 3)
+    def test_step_draws_info_when_playing(self):
+        out, _ = step(None, PlayerState("Playing", TRACK, 12.0), FakeCache(LINES), 190, 3)
+        self.assertIn("Kee Nola - Party Girl", out)
+        self.assertIn("0:12", out)
+        self.assertIn("2:19", out)
+        self.assertIn("●", out)
+
+    def test_step_no_info_when_stopped(self):
+        out, _ = step(None, PlayerState("Stopped", None, 0.0), FakeCache(None), 190, 3)
         self.assertIn("Spotify tidak diputar", out)
+        self.assertNotIn("●", out)
+        self.assertNotIn("━", out)
+
+    def test_step_redraws_when_bar_text_changes(self):
+        cache = FakeCache(LINES)
+        _, key = step(None, PlayerState("Playing", TRACK, 12.0), cache, 190, 3)
+        same, key = step(key, PlayerState("Playing", TRACK, 12.2), cache, 190, 3)
+        later, _ = step(key, PlayerState("Playing", TRACK, 13.0), cache, 190, 3)
+        self.assertIsNone(same)
+        self.assertIsNotNone(later)
+
+    def test_step_narrow_bar_fills_the_width(self):
+        out, _ = step(None, PlayerState("Playing", TRACK, 12.0), FakeCache(LINES), 80, 6)
+        bar = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", out.split("\r\n")[1])
+        self.assertEqual(len(bar), 80)
+
+    def test_step_stopped_shows_message(self):
+        out, _ = step(None, PlayerState("Absent", None, 0.0), FakeCache(None), 120, 3)
+        self.assertIn("Spotify tidak diputar", out)
+
+
+class Clock:
+    def __init__(self):
+        self.t = 100.0
+
+    def __call__(self):
+        return self.t
+
+
+class TestResizer(unittest.TestCase):
+    def make(self, run=None):
+        calls = []
+
+        def default_run(argv, **kwargs):
+            calls.append(argv)
+            return cp()
+
+        clock = Clock()
+        return Resizer(run=run or default_run, now=clock), calls, clock
+
+    def test_no_call_when_rows_match(self):
+        resizer, calls, _ = self.make()
+        self.assertFalse(resizer.poke(190, 3))
+        self.assertFalse(resizer.poke(80, 6))
+        resizer.wait_idle()
+        self.assertEqual(calls, [])
+
+    def test_calls_resize_when_rows_differ(self):
+        resizer, calls, clock = self.make()
+        self.assertTrue(resizer.poke(80, 3))
+        resizer.wait_idle()
+        self.assertEqual(
+            calls,
+            [["herdr-app", "do", "layout.resize", "--id", "lyrics-wrap", "--px", "146"]],
+        )
+        clock.t += 10
+        self.assertTrue(resizer.poke(190, 6))
+        resizer.wait_idle()
+        self.assertEqual(calls[-1][-2:], ["--px", "92"])
+
+    def test_throttled(self):
+        resizer, calls, clock = self.make()
+        self.assertTrue(resizer.poke(80, 3))
+        self.assertFalse(resizer.poke(80, 3))
+        clock.t += 4.9
+        self.assertFalse(resizer.poke(80, 3))
+        clock.t += 0.2
+        self.assertTrue(resizer.poke(80, 3))
+        resizer.wait_idle()
+        self.assertEqual(len(calls), 2)
+
+    def test_failures_are_swallowed(self):
+        failures = [
+            FileNotFoundError("herdr-app"),
+            subprocess.TimeoutExpired("herdr-app", 5),
+            None,  # non-zero exit code
+        ]
+        for failure in failures:
+            def run(argv, **kwargs):
+                if failure is None:
+                    return cp(code=1)
+                raise failure
+
+            resizer, _, clock = self.make(run)
+            with self.subTest(failure=repr(failure)):
+                self.assertTrue(resizer.poke(80, 3))
+                resizer.wait_idle()
+                clock.t += 10
+                self.assertTrue(resizer.poke(80, 3))
+                resizer.wait_idle()
+
+    def test_poke_does_not_block(self):
+        release = threading.Event()
+        resizer, _, _ = self.make(lambda argv, **kwargs: (release.wait(3), cp())[1])
+        t0 = time.monotonic()
+        self.assertTrue(resizer.poke(80, 3))
+        elapsed = time.monotonic() - t0
+        release.set()
+        resizer.wait_idle()
+        self.assertLess(elapsed, 0.5)
 
 
 class TerminalSize(unittest.TestCase):
