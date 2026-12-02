@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+# written by Herdr at runtime
+gpui-kit.d.ts
+jsconfig.json
+*.error
