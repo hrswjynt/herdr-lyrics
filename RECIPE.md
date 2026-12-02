@@ -2,6 +2,8 @@
 
 A three-line strip above Herdr's status bar that shows the synced lyrics of the song playing in Spotify. It is a real terminal inside a pane-like card, so it follows the terminal font and theme.
 
+![Lyrics strip](preview.png)
+
 ## What you see
 
 - Below the work area and above the 28 px status bar, a card 92 px tall including an 8 px side margin and a 4 px vertical margin: a `lyrics-wrap` column with padding `[4, 8]`.

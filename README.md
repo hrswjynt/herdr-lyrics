@@ -2,11 +2,9 @@
 
 Synced Spotify lyrics in a three-line strip at the bottom of the [Herdr](https://herdr.dev) desktop app.
 
-```
-  Once you feel unstoppable, you run into an obstacle      ← previous line, dimmed
-▌ Isn't life comical                                       ← current line, highlighted
-  I think that life is comical                             ← next line, dimmed
-```
+![The lyrics strip: previous line dimmed, current line highlighted, next line dimmed](preview.png)
+
+*The strip as it looks in Herdr: the previous line and the next line dimmed, the current line highlighted.*
 
 The strip sits above Herdr's status bar and follows the song as it plays. It is a real Herdr terminal, so the font, size, line height and colours come from your own terminal settings and theme, and it sits in the same kind of rounded card as your panes.
 
@@ -134,6 +132,10 @@ cd mods/lyrics && node --test tests/layout_patch.test.mjs
 - Line-level sync only, not word by word.
 - Lyrics and timing depend on what LRCLIB has.
 - The layout is a snapshot of Herdr's `main` layout and is not updated with it.
+
+## License
+
+[MIT](LICENSE). Modify it, fork it, ship it.
 
 ## Credits
 
